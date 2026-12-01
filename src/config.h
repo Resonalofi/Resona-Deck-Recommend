@@ -18,7 +18,8 @@ struct FetchSource {
 };
 
 struct MasterdataServer : FetchSource {
-    std::filesystem::path musicmeta;
+    // music_metas.json 本身或它所在的目录，本地路径或 http(s) URL；rules.pb、charts/ 在同一目录
+    std::string musicmeta;
     std::vector<std::string> musicmetaFallback;
     bool masterdataOverride = false;
 };
@@ -34,7 +35,8 @@ struct Settings {
 
     const MasterdataServer& masterdataFor(Server server) const;
     FetchSource sourceFor(Server server, const std::string& key) const;
-    FetchSource musicmetaSourceFor(Server server) const;
+    // musicmeta 和 musicmeta_fallback，按顺序尝试
+    std::vector<std::string> musicmetaSourcesFor(Server server) const;
     std::string masterdataIdentity(Server server) const;
     std::string musicmetaIdentity(Server server) const;
 };

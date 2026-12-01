@@ -45,9 +45,15 @@ FetchSource Settings::sourceFor(Server server, const std::string& key) const {
     return {source.location, source.fallback};
 }
 
-FetchSource Settings::musicmetaSourceFor(Server server) const {
+std::vector<std::string> Settings::musicmetaSourcesFor(Server server) const {
     const auto& source = masterdataFor(masterdataFor(Server::jp).masterdataOverride ? Server::jp : server);
-    return {source.musicmeta, source.musicmetaFallback};
+    std::vector<std::string> result;
+    if (!source.musicmeta.empty())
+        result.push_back(source.musicmeta);
+    for (const auto& value : source.musicmetaFallback)
+        if (!value.empty())
+            result.push_back(value);
+    return result;
 }
 
 std::string Settings::masterdataIdentity(Server server) const {
@@ -61,10 +67,8 @@ std::string Settings::masterdataIdentity(Server server) const {
 
 std::string Settings::musicmetaIdentity(Server server) const {
     std::ostringstream identity;
-    const auto source = musicmetaSourceFor(server);
-    identity << source.location.string();
-    for (const auto& fallback : source.fallback)
-        identity << '\n' << fallback;
+    for (const auto& location : musicmetaSourcesFor(server))
+        identity << location << '\n';
     return identity.str();
 }
 

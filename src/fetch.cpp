@@ -30,6 +30,13 @@ std::string readFile(const std::filesystem::path& path) {
     return data;
 }
 
+class HttpStatusError : public std::runtime_error {
+public:
+    HttpStatusError(int status, const std::string& url)
+        : std::runtime_error("HTTP " + std::to_string(status) + ": " + url), status(status) {}
+    int status;
+};
+
 #ifdef _WIN32
 
 class WinHttpHandle {
@@ -61,7 +68,7 @@ std::wstring toWide(const std::string& value) {
     return wide;
 }
 
-std::string download(const std::string& url) {
+std::string download(const std::string& url, int timeoutSeconds = 60) {
     auto wideUrl = toWide(url);
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
@@ -95,7 +102,7 @@ std::string download(const std::string& url) {
     if (!request)
         throw std::runtime_error("WinHttpOpenRequest failed");
 
-    WinHttpSetTimeouts(request, 10000, 10000, 10000, 60000);
+    WinHttpSetTimeouts(request, 10000, 10000, 10000, timeoutSeconds * 1000);
     if (!WinHttpSendRequest(
             request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
             WINHTTP_NO_REQUEST_DATA, 0, 0, 0
@@ -110,7 +117,7 @@ std::string download(const std::string& url) {
         ))
         throw std::runtime_error("failed to read HTTP status: " + url);
     if (status < 200 || status >= 300)
-        throw std::runtime_error("HTTP " + std::to_string(status) + ": " + url);
+        throw HttpStatusError(static_cast<int>(status), url);
 
     std::string data;
     for (;;) {
@@ -131,7 +138,7 @@ std::string download(const std::string& url) {
 
 #else
 
-std::string download(const std::string& url) {
+std::string download(const std::string& url, int timeoutSeconds = 60) {
     const auto schemeEnd = url.find("://");
     if (schemeEnd == std::string::npos)
         throw std::runtime_error("invalid URL: " + url);
@@ -142,14 +149,14 @@ std::string download(const std::string& url) {
     httplib::Client client(origin);
     client.set_follow_location(true);
     client.set_connection_timeout(std::chrono::seconds(10));
-    client.set_read_timeout(std::chrono::seconds(60));
+    client.set_read_timeout(std::chrono::seconds(timeoutSeconds));
     const auto response = client.Get(path, {{"User-Agent", "Resona-Deck-Recommend/2.0"}});
     if (!response)
         throw std::runtime_error(
             "HTTP request failed: " + std::string(httplib::to_string(response.error()))
         );
     if (response->status < 200 || response->status >= 300)
-        throw std::runtime_error("HTTP " + std::to_string(response->status) + ": " + url);
+        throw HttpStatusError(response->status, url);
     return response->body;
 }
 
@@ -188,4 +195,30 @@ std::string fetchWithFallback(const FetchSource& source, const std::string& name
         }
     }
     throw std::runtime_error(localError);
+}
+
+std::optional<std::string> fetchFile(const std::string& location, int timeoutSeconds) {
+    if (location.starts_with("http://") || location.starts_with("https://")) {
+        try {
+            return download(location, timeoutSeconds);
+        }
+        catch (const HttpStatusError& error) {
+            if (error.status == 404)
+                return std::nullopt;
+            throw;
+        }
+    }
+    std::error_code error;
+    if (!std::filesystem::exists(location, error))
+        return std::nullopt;
+    return readFile(location);
+}
+
+std::string musicmetaDirectory(const std::string& location) {
+    auto directory = location;
+    while (directory.size() > 1 && directory.ends_with('/'))
+        directory.pop_back();
+    if (directory.ends_with(".json"))
+        directory.erase(directory.rfind('/') == std::string::npos ? 0 : directory.rfind('/'));
+    return directory;
 }

@@ -31,6 +31,10 @@ Header: X-Resona-Secret
 
 挑战组卡默认由引擎根据上传角色等级计算卡位：1／13／18／22 级分别解锁 2／3／4／5 张。调用方只需指定角色，也可用 `member` 覆盖。启用日服主数据覆盖时，称号 `honors` 仍从本服读取；挑战卡位不依赖额外主数据表。
 
+返回的每套卡组带全 PERFECT 的分数区间：`score_min`～`score_max`（与 `score` 同义）、`live_score_min`～`live_score_max`。下限按最不利的技能顺序，上限按最有利的顺序，有谱面数据时再加上帧级微操；`score_max_source` / `live_score_max_source` 为 `skill_order`、`micro`，只有一个值时为 `null`。
+
+`musicmeta` 填 `music_metas.json` 本身或它所在的目录，本地路径和 http(s) URL 都可以，`musicmeta_fallback` 按同样规则依次尝试。同一目录下有 Asset-Updater 生成的 `rules.pb` 和 `charts/{歌曲}_{难度}.pb` 时按谱面算微操上限，没有时上限只按技能顺序算。本地 `music_metas.json` 更新后自动重新加载。
+
 ## 本地构建
 
 依赖 CMake 3.20+、C++20 编译器和 OpenSSL 3（仅 Linux）。

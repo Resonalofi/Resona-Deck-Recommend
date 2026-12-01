@@ -12,7 +12,7 @@ services:
       - ./config.docker.toml:/etc/resona-deck-recommend/config.toml:ro
       - resona-deck-data:/var/lib/resona-deck-recommend
       - /opt/masterdata:/opt/masterdata
-      - /opt/resonabot/data:/opt/resonabot/data:ro
+      - /opt/assets/musicmetas:/opt/assets/musicmetas:ro
     read_only: true
     cap_drop:
       - ALL

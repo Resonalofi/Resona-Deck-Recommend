@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <cctype>
@@ -244,6 +245,59 @@ std::optional<std::string> translateEngineError(const std::string& message) {
     return std::nullopt;
 }
 
+bool isRemote(const std::string& location) {
+    return location.starts_with("http://") || location.starts_with("https://");
+}
+
+// 本地文件的修改时间和大小，远程或读不到时为空；settled 时 2 秒内刚改过的也为空，避开写到一半
+std::string localStamp(const std::string& location, bool settled = false) {
+    if (isRemote(location))
+        return {};
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(location, error);
+    if (error)
+        return {};
+    const auto size = std::filesystem::file_size(location, error);
+    if (error || (settled && std::filesystem::file_time_type::clock::now() - time < std::chrono::seconds(2)))
+        return {};
+    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+    return std::to_string(static_cast<long long>(nanoseconds)) + ':' + std::to_string(size);
+}
+
+struct LoadedMusicmetas {
+    std::string location;
+    std::string directory;
+    std::string stamp;
+    std::string data;
+};
+
+LoadedMusicmetas loadMusicmetas(const std::vector<std::string>& sources) {
+    std::string firstError;
+    for (const auto& source : sources) {
+        const auto directory = musicmetaDirectory(source);
+        const auto location = source.ends_with(".json") ? source : directory + "/music_metas.json";
+        try {
+            auto stamp = localStamp(location);
+            if (auto data = fetchFile(location))
+                return {location, directory, std::move(stamp), std::move(*data)};
+            if (firstError.empty())
+                firstError = "not found: " + location;
+        }
+        catch (const std::exception& error) {
+            if (firstError.empty())
+                firstError = error.what();
+        }
+    }
+    throw std::runtime_error(firstError.empty() ? "musicmeta is not configured" : firstError);
+}
+
+bool musicmetaChanged(const std::string& location, const std::string& stamp) {
+    if (stamp.empty())
+        return false;
+    const auto current = localStamp(location, true);
+    return !current.empty() && current != stamp;
+}
+
 }
 
 DeckRecommendService::DeckRecommendService(Settings settings)
@@ -280,10 +334,17 @@ std::shared_ptr<const DeckRecommendService::State> DeckRecommendService::stateFo
     const auto index = serverIndex(server);
     auto desired = desiredGenerations[index].load(std::memory_order_acquire);
     auto current = loadState();
-    if (current->generations[index] == desired)
+    const auto changed = [&] {
+        return musicmetaChanged(current->musicmetaLocations[index], current->musicmetaStamps[index]);
+    };
+    if (current->generations[index] == desired && !changed())
         return current;
 
     std::lock_guard lock(loadMutex);
+    current = loadState();
+    // Asset Updater 换了本地 music_metas.json 时按 reload 处理
+    if (changed())
+        reload(server);
     desired = desiredGenerations[index].load(std::memory_order_acquire);
     current = loadState();
     if (current->generations[index] == desired)
@@ -326,13 +387,33 @@ std::shared_ptr<const DeckRecommendService::State> DeckRecommendService::stateFo
     );
 
     if (sharedMusic.has_value()) {
+        const auto sharedIndex = serverIndex(*sharedMusic);
         engine->updateMusicmetas("", serverName(server), serverName(*sharedMusic));
+        engine->updateMusicRules({}, serverName(server), serverName(*sharedMusic));
+        next->musicmetaLocations[index] = current->musicmetaLocations[sharedIndex];
+        next->musicmetaStamps[index] = current->musicmetaStamps[sharedIndex];
+        next->chartDirectories[index] = current->chartDirectories[sharedIndex];
+        next->charts[index] = current->charts[sharedIndex];
     }
     else {
-        engine->updateMusicmetas(
-            fetchWithFallback(settings.musicmetaSourceFor(server), "music_metas"),
-            serverName(server)
-        );
+        auto musicmetas = loadMusicmetas(settings.musicmetaSourcesFor(server));
+        engine->updateMusicmetas(musicmetas.data, serverName(server));
+        // 没有或读不了 rules.pb 时分数上限只按技能顺序算
+        std::string chartDirectory;
+        try {
+            const auto rules = fetchFile(musicmetas.directory + "/rules.pb");
+            engine->updateMusicRules(rules.value_or(""), serverName(server));
+            if (rules.has_value())
+                chartDirectory = musicmetas.directory;
+        }
+        catch (const std::exception& error) {
+            engine->updateMusicRules({}, serverName(server));
+            std::cout << '[' << serverName(server) << "] rules.pb: " << error.what() << std::endl;
+        }
+        next->musicmetaLocations[index] = std::move(musicmetas.location);
+        next->musicmetaStamps[index] = std::move(musicmetas.stamp);
+        next->chartDirectories[index] = std::move(chartDirectory);
+        next->charts[index] = std::make_shared<ChartCache>();
     }
 
     next->engine = std::move(engine);
@@ -341,6 +422,40 @@ std::shared_ptr<const DeckRecommendService::State> DeckRecommendService::stateFo
     next->musicmetaIdentities[index] = musicIdentity;
     storeState(next);
     return next;
+}
+
+std::shared_ptr<const std::string> DeckRecommendService::chartFor(
+    const State& state,
+    Server server,
+    int musicId,
+    const std::string& musicDiff
+) const {
+    const auto index = serverIndex(server);
+    const auto& cache = state.charts[index];
+    // 难度要拼进路径，只收小写字母
+    if (!cache || state.chartDirectories[index].empty() || musicDiff.empty() ||
+        !std::all_of(musicDiff.begin(), musicDiff.end(), [](unsigned char c) { return c >= 'a' && c <= 'z'; }))
+        return nullptr;
+    const auto key = std::to_string(musicId) + '_' + musicDiff;
+    {
+        std::lock_guard lock(cache->mutex);
+        if (const auto found = cache->charts.find(key); found != cache->charts.end())
+            return found->second;
+    }
+    std::shared_ptr<const std::string> chart;
+    try {
+        if (auto data = fetchFile(state.chartDirectories[index] + "/charts/" + key + ".pb", 5))
+            chart = std::make_shared<const std::string>(std::move(*data));
+    }
+    catch (const std::exception&) {
+        // 网络失败不记，下次再取
+        return nullptr;
+    }
+    std::lock_guard lock(cache->mutex);
+    if (cache->charts.size() >= 1024)
+        cache->charts.clear();
+    cache->charts.emplace(key, chart);
+    return chart;
 }
 
 nlohmann::json DeckRecommendService::buildOptions(
@@ -484,6 +599,12 @@ nlohmann::json DeckRecommendService::buildResponse(
             {"event_shuffle_unit_bonus_rate", deck.value("event_shuffle_unit_bonus_rate", 0.0)},
             {"source", std::move(source)},
         });
+        // 全 PERFECT 的分数区间，上限来源 skill_order / micro
+        for (const auto* key : {
+            "score_min", "score_max", "score_max_source", "live_score_min", "live_score_max", "live_score_max_source"
+        })
+            if (const auto value = deck.find(key); value != deck.end())
+                responseDecks.back()[key] = *value;
         if (const auto sub = deck.find("wl_sub_deck"); sub != deck.end() && !sub->is_null()) {
             auto supportDeck = *sub;
             if (const auto cards = supportDeck.find("cards"); cards != supportDeck.end()) {
@@ -543,8 +664,12 @@ nlohmann::json DeckRecommendService::recommend(const std::string& requestBody) {
 
     nlohmann::json result;
     try {
+        const auto chart = chartFor(
+            *loadedState, context.server,
+            request.at("music_id").get<int>(), request.at("music_diff").get<std::string>());
         result = loadedState->engine->recommend(
-            buildOptions(request, context.server, context.liveType, context.target));
+            buildOptions(request, context.server, context.liveType, context.target),
+            chart ? std::string_view(*chart) : std::string_view());
     }
     catch (const std::exception& error) {
         writeLogPrefix();
