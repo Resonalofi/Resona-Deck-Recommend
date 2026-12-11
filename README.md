@@ -106,9 +106,9 @@ docker compose up -d
 ## CI/CD
 
 
-- `ci.yml`：在 Linux x86_64、Windows x86_64 和 macOS arm64 runner 上编译原生程序，并上传三个独立构建产物。
-- `release.yml`：推送 `v*` tag 后编译三个平台包，生成 SHA256，创建 GitHub Release。手动触发只编包，不发 Release。
-- `docker.yml`：在 amd64 / arm64 原生机上构建镜像，合并成多架构 manifest 推到 `ghcr.io`。`main` 上再 `docker compose pull && up --no-build`，并请求 `http://127.0.0.1:23457/healthz`。
+- `ci.yml`：在 Linux x86_64、Windows x86_64 和 macOS arm64 runner 上编译原生程序。
+- `release.yml`：推送 `v*` tag 后编译三个平台包，创建 GitHub Release。手动触发只编包，不发 Release。
+- `docker.yml`：构建 amd64 镜像推到 `ghcr.io`。`main` 上再 `docker compose pull && up --no-build`，并请求 `http://127.0.0.1:23457/healthz`。
 - Dependabot 每周检查 GitHub Actions 和 Docker 基础镜像。
 
 `main` 自动部署需要 GitHub Environment `production` 和这些 secrets：`DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_SSH_KEY`，可选 `DEPLOY_PORT`、`DEPLOY_DIR`（默认 `/opt/Resona-Deck-Recommend`）、`CONFIG_TOML`

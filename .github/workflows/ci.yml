@@ -35,20 +35,6 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
 
-      - name: Package Linux program
-        run: |
-          mkdir -p package
-          cp build/resona-deck-recommend package/
-          cp -R build/data package/
-          tar -czf resona-deck-recommend-linux-x86_64.tar.gz -C package .
-
-      - name: Upload Linux program
-        uses: actions/upload-artifact@v7
-        with:
-          name: resona-deck-recommend-linux-x86_64
-          path: resona-deck-recommend-linux-x86_64.tar.gz
-          if-no-files-found: error
-
   build-windows:
     runs-on: windows-2022
     steps:
@@ -66,21 +52,6 @@ jobs:
 
       - name: Build Windows program
         run: cmake --build build --config Release --parallel
-
-      - name: Package Windows program
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force package | Out-Null
-          Copy-Item build/Release/resona-deck-recommend.exe package/
-          Copy-Item -Recurse build/Release/data package/
-          Compress-Archive -Path package/* -DestinationPath resona-deck-recommend-windows-x86_64.zip
-
-      - name: Upload Windows program
-        uses: actions/upload-artifact@v7
-        with:
-          name: resona-deck-recommend-windows-x86_64
-          path: resona-deck-recommend-windows-x86_64.zip
-          if-no-files-found: error
 
   build-macos:
     runs-on: macos-14
@@ -105,17 +76,3 @@ jobs:
 
       - name: Build macOS program
         run: cmake --build build --parallel 3
-
-      - name: Package macOS program
-        run: |
-          mkdir -p package
-          cp build/resona-deck-recommend package/
-          cp -R build/data package/
-          tar -czf resona-deck-recommend-macos-arm64.tar.gz -C package .
-
-      - name: Upload macOS program
-        uses: actions/upload-artifact@v7
-        with:
-          name: resona-deck-recommend-macos-arm64
-          path: resona-deck-recommend-macos-arm64.tar.gz
-          if-no-files-found: error

@@ -142,10 +142,6 @@ jobs:
           pattern: resona-deck-recommend-*
           merge-multiple: true
 
-      - name: Generate checksums
-        working-directory: release-files
-        run: sha256sum * > SHA256SUMS
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -162,4 +158,3 @@ jobs:
             Built against [`Resonalofi/sekai-deck-recommend-cpp@${{ steps.core.outputs.ref }}`](https://github.com/Resonalofi/sekai-deck-recommend-cpp/commit/${{ steps.core.outputs.ref }}).
           files: |
             release-files/resona-deck-recommend-*
-            release-files/SHA256SUMS
