@@ -13,8 +13,42 @@ concurrency:
   group: native-service-release-${{ github.ref }}
   cancel-in-progress: false
 
+# 不用 artifacts：先建 Release，三个平台各自构建完直接传上去
 jobs:
+  create-release:
+    name: Create GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read core gitlink
+        id: core
+        run: echo "ref=$(git rev-parse :sekai-deck-recommend-cpp)" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          body: |
+            ## Downloads
+
+            - **Linux x86_64**: `resona-deck-recommend-linux-x86_64-${{ github.ref_name }}.tar.gz`
+            - **Windows x86_64**: `resona-deck-recommend-windows-x86_64-${{ github.ref_name }}.zip`
+            - **macOS arm64**: `resona-deck-recommend-macos-arm64-${{ github.ref_name }}.tar.gz`
+
+            ## Native core
+
+            Built against [`Resonalofi/sekai-deck-recommend-cpp@${{ steps.core.outputs.ref }}`](https://github.com/Resonalofi/sekai-deck-recommend-cpp/commit/${{ steps.core.outputs.ref }}).
+
   build-linux:
+    needs: create-release
+    if: ${{ !cancelled() && needs.create-release.result != 'failure' }}
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -43,13 +77,17 @@ jobs:
           tar -czf resona-deck-recommend-linux-x86_64-${{ github.ref_name }}.tar.gz -C package .
 
       - name: Upload Linux release program
-        uses: actions/upload-artifact@v7
-        with:
-          name: resona-deck-recommend-linux-x86_64-${{ github.ref_name }}
-          path: resona-deck-recommend-linux-x86_64-${{ github.ref_name }}.tar.gz
-          if-no-files-found: error
+        if: needs.create-release.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "resona-deck-recommend-linux-x86_64-${{ github.ref_name }}.tar.gz" --repo "$GITHUB_REPOSITORY"
 
   build-windows:
+    needs: create-release
+    if: ${{ !cancelled() && needs.create-release.result != 'failure' }}
+    permissions:
+      contents: write
     runs-on: windows-2022
     steps:
       - name: Checkout
@@ -76,13 +114,17 @@ jobs:
           Compress-Archive -Path package/* -DestinationPath resona-deck-recommend-windows-x86_64-${{ github.ref_name }}.zip
 
       - name: Upload Windows release program
-        uses: actions/upload-artifact@v7
-        with:
-          name: resona-deck-recommend-windows-x86_64-${{ github.ref_name }}
-          path: resona-deck-recommend-windows-x86_64-${{ github.ref_name }}.zip
-          if-no-files-found: error
+        if: needs.create-release.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "resona-deck-recommend-windows-x86_64-${{ github.ref_name }}.zip" --repo "$GITHUB_REPOSITORY"
 
   build-macos:
+    needs: create-release
+    if: ${{ !cancelled() && needs.create-release.result != 'failure' }}
+    permissions:
+      contents: write
     runs-on: macos-14
     steps:
       - name: Checkout
@@ -114,47 +156,8 @@ jobs:
           tar -czf resona-deck-recommend-macos-arm64-${{ github.ref_name }}.tar.gz -C package .
 
       - name: Upload macOS release program
-        uses: actions/upload-artifact@v7
-        with:
-          name: resona-deck-recommend-macos-arm64-${{ github.ref_name }}
-          path: resona-deck-recommend-macos-arm64-${{ github.ref_name }}.tar.gz
-          if-no-files-found: error
-
-  create-release:
-    name: Create GitHub Release
-    needs: [build-linux, build-windows, build-macos]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Read core gitlink
-        id: core
-        run: echo "ref=$(git rev-parse :sekai-deck-recommend-cpp)" >> "$GITHUB_OUTPUT"
-
-      - name: Download release programs
-        uses: actions/download-artifact@v4
-        with:
-          path: release-files
-          pattern: resona-deck-recommend-*
-          merge-multiple: true
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          generate_release_notes: true
-          body: |
-            ## Downloads
-
-            - **Linux x86_64**: `resona-deck-recommend-linux-x86_64-${{ github.ref_name }}.tar.gz`
-            - **Windows x86_64**: `resona-deck-recommend-windows-x86_64-${{ github.ref_name }}.zip`
-            - **macOS arm64**: `resona-deck-recommend-macos-arm64-${{ github.ref_name }}.tar.gz`
-
-            ## Native core
-
-            Built against [`Resonalofi/sekai-deck-recommend-cpp@${{ steps.core.outputs.ref }}`](https://github.com/Resonalofi/sekai-deck-recommend-cpp/commit/${{ steps.core.outputs.ref }}).
-          files: |
-            release-files/resona-deck-recommend-*
+        if: needs.create-release.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "resona-deck-recommend-macos-arm64-${{ github.ref_name }}.tar.gz" --repo "$GITHUB_REPOSITORY"
